@@ -1,14 +1,12 @@
-from psychopy import locale_setup
-from psychopy import prefs
-prefs.hardware['audioLib'] = ['ptb']
-prefs.hardware['audioLatencyMode'] = 3
-
-from psychopy import core, visual, sound, event, parallel
+from psychopy import core, visual, event, parallel
 import matplotlib.pyplot as plt
 import serial # install pyserial library to use serial
 import numpy as np
-import psychtoolbox as ptb
+
 import pandas as pd
+# from byte_triggers import ParallelPortTrigger
+from stimuli.trigger import ParallelPortTrigger
+
 
 
 ## PARAMETERS
@@ -19,25 +17,32 @@ def logTime(clock,t,idx):
 
 def experiment():
 
-    triggerSource = 'LPT'
-    N = 1000 # number of trials
+    N = 50 # number of trials
     triggerValue = [1,2] # stim trigger value
     images = ['checkerboard_1.png','checkerboard_2.png']
-    triggerPort = 0xEFE8 # serial port arduino is connected to or LPT part address
-    ISI = 0.15 # interstimulus interval in seconds
-    triggerDuration = 0.01
+    triggerPort = {'LPT': 0xEFE8,
+                   'arduino': 'COM3'}
+    
+    triggerImp = 'ms'
+    # triggerImp = 'gb'
+    
+    ISI = 0.2 # interstimulus interval in seconds
 
     instructions = 'Please fix the center of the screen. Press any key to start.'
     fixation = '+'
 
     ## INIT
-    
     # init events
     event.globalKeys.clear()
 
-    # init log pandas dataframe
-    logs = pd.DataFrame(columns=['ts start trial','triggerValue'])
-
+    # init trigger
+    if triggerImp == 'ms':
+        trigger = ParallelPortTrigger(triggerPort['arduino'], delay=100)
+    
+    if triggerImp == 'gb':
+        trigger = Trigger(source='arduino', port=triggerPort['arduino'])
+    
+    # init main window
     win = visual.Window(size=(1920,1080),fullscr=True,winType='pyglet',waitBlanking=True,screen=0, color=[-1,-1,-1])
 
     # init screen
@@ -53,55 +58,73 @@ def experiment():
     for img in imgStim:
         img.autoDraw = False
 
-
-    # textStim.autoDraw = False
-
-
     ## EXPERIMENT
     win.flip()
     event.waitKeys()
-    # core.wait(0.2)
     textStim.text = fixation
     textStim.draw()
     win.flip()
-    core.wait(1.0)
     
+    if triggerImp == 'gb':
+        trigger.setData(0)
+    core.wait(0.5)
+    
+    # init logs
     t_callOnFlip = np.zeros(N)
     t_flip = np.zeros(N)
     t_beforeFlip = np.zeros(N)
     t_afterFlip = np.zeros(N)
+    t_afterTrigger = np.zeros(N)
+    
+    # psychopy internal clock
     myClock = core.monotonicClock
     
     for n in range(N):
-        t0 = myClock.getTime()
         print('trial '+str(n+1)+'/'+str(N))
         imgStim[n%2].draw()
+        
+        # if triggerImp == 'ms':
+        #     win.callOnFlip(trigger.signal,triggerValue[n%2])
+        if triggerImp == 'gb':
+            win.callOnFlip(trigger.setData,triggerValue[n%2])
         win.callOnFlip(logTime,myClock,t_callOnFlip,n)
         t_beforeFlip[n] = myClock.getTime()
         t_flip[n] = win.flip(clearBuffer=True)
         t_afterFlip[n] = myClock.getTime()
+        
+        if triggerImp == 'ms':
+            trigger.signal(triggerValue[n%2])
+        
+        if triggerImp == 'gb':
+            core.wait(0.01)
+            trigger.setData(0)
+        t_afterTrigger[n] = myClock.getTime()
+        
         # ISI is controlled by number of frames
         # while(myClock.getTime() - t_flip[n] < ISI):
         #     imgStim[n%2].draw()
         #     win.flip(clearBuffer=True)
-        # win.clearBuffer()
+        
         # ISI is controlled by a time in ms
         while(myClock.getTime() - t_flip[n] < ISI):
             pass
 
-        logs.loc[n,'trial duration'] = myClock.getTime() - t0
-        # hprint(myClock.getTime() - t0
 
-    textStim.text = 'The experiment is finished. Thank you for your participation. Press any key to close.'
+    textStim.text = 'The experiment is finished. Press any key to close.'
     textStim.draw()
     win.flip()
     event.waitKeys()
     win.close()
-    return {'t_callOnFlip': t_callOnFlip,
-            't_beforeFlip': t_beforeFlip,
-            't_flip': t_flip,
-            't_afterFlip': t_afterFlip
-        }
+    if triggerImp == 'trigger':
+        trigger.close()
+    logs = pd.DataFrame({'t_callOnFlip': t_callOnFlip,
+                         't_beforeFlip': t_beforeFlip,
+                         't_flip': t_flip,
+                         't_afterFlip': t_afterFlip,
+                         't_afterTrigger': t_afterTrigger
+                        })
+    
+    return logs
 
 class Trigger:
     def __init__(self, source=None, port='LPT1', duration=0.01):
@@ -168,4 +191,8 @@ plt.title('Delay between flip and flip command')
 plt.xlabel("Trials")
 plt.ylabel("Delay [ms]")
 
-
+plt.figure()
+plt.plot((t['t_afterTrigger'] - t['t_flip'])*1000, marker='x',linestyle='None')
+plt.title('Delay between flip and after trigger')
+plt.xlabel("Trials")
+plt.ylabel("Delay [ms]")

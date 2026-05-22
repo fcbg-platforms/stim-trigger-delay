@@ -1,9 +1,4 @@
-from psychopy import locale_setup
-from psychopy import prefs
-prefs.hardware['audioLib'] = ['ptb']
-prefs.hardware['audioLatencyMode'] = 3
-
-from psychopy import core, visual, sound, event, parallel
+from psychopy import core, visual, event
 import matplotlib.pyplot as plt
 import serial # install pyserial library to use serial
 import numpy as np
